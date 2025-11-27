@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>OCR Scanner — Mobile UI</title>
+
+  <!-- 💡 Tesseract OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+
+  <!-- 💡 Firebase -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-analytics.js";
+    import { getFirestore, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+    // 🎯 Your Firebase config
+    const firebaseConfig = {
+      apiKey: "AIzaSyDLP-5uMWDayukkXzL3vWWH0FN8W6-W4N4",
+      authDomain: "my-ocr-be955.firebaseapp.com",
+      projectId: "my-ocr-be955",
+      storageBucket: "my-ocr-be955.firebasestorage.app",
+      messagingSenderId: "1034079884626",
+      appId: "1:1034079884626:web:f6eafe4d72d6fd1fcc568b",
+      measurementId: "G-J4ZFT3XLCV"
+    };
+
+    // Init Firebase
+    const app = initializeApp(firebaseConfig);
+    getAnalytics(app);
+    window.db = getFirestore(app);
+    window.addDoc = addDoc;
+    window.collection = collection;
+  </script>
+
+  <style>
+    :root{
+      --accent:#0b69ff;
+      --muted:#6b7280;
+      --bg:#f7fafc;
+      --card:#ffffff;
+    }
+    html,body{
+      margin:0;
+      padding:0;
+      height:100%;
+      font-family:Inter,Segoe UI,Roboto,Arial;
+      background:#f1f5f9;
+      color:#111;
+    }
+    .app{
+      max-width:420px;
+      margin:0 auto;
+      min-height:100vh;
+      background:#fff;
+      box-shadow:0 6px 20px rgba(0,0,0,.08);
+    }
+    header{
+      background:linear-gradient(90deg,var(--accent),#1aa3ff);
+      padding:16px;
+      color:white;
+      font-size:18px;
+      font-weight:600;
+    }
+
+    main{
+      padding:16px;
+    }
+
+    .card{
+      background:white;
+      padding:16px;
+      border-radius:12px;
+      box-shadow:0 6px 14px rgba(0,0,0,.06);
+      margin-bottom:16px;
+    }
+
+    video,img{
+      width:100%;
+      border-radius:10px;
+      margin-top:10px;
+      display:none;
+    }
+
+    .controls{
+      margin-top:12px;
+      display:flex;
+      gap:12px;
+    }
+
+    .btn{
+      flex:1;
+      padding:12px;
+      border-radius:10px;
+      border:none;
+      font-size:15px;
+      cursor:pointer;
+      font-weight:600;
+    }
+    .primary{background:var(--accent);color:white;}
+    .ghost{background:white;border:1px solid #ddd;}
+
+    .result{
+      white-space:pre-wrap;
+      min-height:100px;
+      padding:12px;
+      border-radius:8px;
+      background:#f3f4f6;
+      font-size:14px;
+      margin-top:10px;
+    }
+
+    .fab{
+      position:fixed;
+      bottom:18px;
+      right:18px;
+      width:60px;
+      height:60px;
+      border-radius:50%;
+      background:var(--accent);
+      color:white;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-size:26px;
+      cursor:pointer;
+      border:none;
+      box-shadow:0 8px 24px rgba(11,105,255,.2);
+    }
+
+    @media(max-width:480px){.app{border-radius:0}}
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <header>📱 OCR Scanner</header>
+
+    <main>
+      <!-- INPUT CARD -->
+      <div class="card">
+        <p><strong>Select input source:</strong></p>
+        <div class="controls">
+          <button class="btn primary" onclick="openCamera()">📷 Camera</button>
+          <button class="btn ghost" onclick="fileInput.click()">Upload</button>
+        </div>
+
+        <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="onFile(event)">
+
+        <video id="camera" autoplay playsinline></video>
+        <img id="preview" />
+
+        <div class="controls" style="margin-top:10px;">
+          <button id="captureBtn" class="btn ghost" style="display:none" onclick="capture()">Capture</button>
+          <button id="closeBtn" class="btn ghost" style="display:none" onclick="closeCamera()">Close</button>
+          <button class="btn primary" onclick="startOCR()">Extract Text</button>
+        </div>
+      </div>
+
+      <!-- RESULTS CARD -->
+      <div class="card">
+        <p><strong>Extracted Text</strong></p>
+        <div id="resultBox" class="result">No text yet.</div>
+        <button class="btn primary" style="margin-top:8px" onclick="saveText()">Save to Firebase</button>
+      </div>
+    </main>
+
+    <!-- QUICK CAPTURE -->
+    <button class="fab" onclick="quickCapture()">📸</button>
+  </div>
+
+  <script>
+    let stream = null;
+    let selectedImage = null;
+    let extractedText = "";
+
+    const camera = document.getElementById("camera");
+    const preview = document.getElementById("preview");
+    const captureBtn = document.getElementById("captureBtn");
+    const closeBtn = document.getElementById("closeBtn");
+    const fileInput = document.getElementById("fileInput");
+    const resultBox = document.getElementById("resultBox");
+
+    async function openCamera(){
+      try{
+        stream = await navigator.mediaDevices.getUserMedia({
+          video:{ facingMode:"environment" }
+        });
+        camera.srcObject = stream;
+        camera.style.display="block";
+        preview.style.display="none";
+        captureBtn.style.display="inline-block";
+        closeBtn.style.display="inline-block";
+      }catch(e){
+        alert("Camera not available: "+e.message);
+      }
+    }
+
+    function closeCamera(){
+      if(stream){
+        stream.getTracks().forEach(t=>t.stop());
+      }
+      camera.style.display="none";
+      captureBtn.style.display="none";
+      closeBtn.style.display="none";
+    }
+
+    function capture(){
+      const canvas = document.createElement("canvas");
+      canvas.width = camera.videoWidth;
+      canvas.height = camera.videoHeight;
+      canvas.getContext("2d").drawImage(camera,0,0);
+      canvas.toBlob(b=>{
+        selectedImage=b;
+        showPreview(b);
+        closeCamera();
+      });
+    }
+
+    function quickCapture(){
+      openCamera();
+      setTimeout(()=>capture(),800);
+    }
+
+    function onFile(e){
+      selectedImage = e.target.files[0];
+      preview.src = URL.createObjectURL(selectedImage);
+      preview.style.display="block";
+    }
+
+    function showPreview(fileBlob){
+      preview.src = URL.createObjectURL(fileBlob);
+      preview.style.display="block";
+    }
+
+    async function startOCR(){
+      if(!selectedImage){
+        alert("Select an image first");
+        return;
+      }
+
+      resultBox.innerText = "Processing...";
+
+      const textResult = await Tesseract.recognize(selectedImage,"eng",{
+        logger:m=>console.log(m)
+      });
+
+      extractedText = textResult.data.text.trim();
+      resultBox.innerText = extractedText || "No text detected.";
+    }
+
+    async function saveText(){
+      if(!extractedText){
+        alert("Nothing to save");
+        return;
+      }
+
+      try{
+        await addDoc(collection(db,"ocr_texts"),{
+          text: extractedText,
+          created_at: new Date()
+        });
+        alert("Saved to Firestore 🎉");
+      }catch(e){
+        alert("Save failed: "+e.message);
+      }
+    }
+  </script>
+</body>
+</html>
